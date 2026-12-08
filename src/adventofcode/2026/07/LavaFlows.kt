@@ -120,15 +120,41 @@ private fun part2(instrs: Map<String, List<Instruction>>): String {
     }
     cleanInstrs = dropUsedInstructions(cleanInstrs, locations)
     println("  ${locations.size}, added ${locations.keys - knownKeys}")
+    cleanInstrs = collapseDuplicates(cleanInstrs, locations)
     val discoverable = cleanInstrs.values.flatten().filter { it.getIds().size == 1 + it.getIds().count { id -> id in locations } }.distinct()
     println("discoverable: ${discoverable.size} $discoverable")
     println("partial: " + cleanInstrs.values.flatten().filter { it.getIds().any { it in locations } })
     if (discoverable.isEmpty()) break
   }
+  println()
 //  println("Required for NJKPRM: " + findAllRequired("NJKPRM", instrs))
 //  println("locations: $locations")
 //  println(cleanInstrs)
   return locations["X"].toString()
+}
+
+private fun collapseDuplicates(instrs: Map<String, List<Instruction>>, locations: Map<String, Pair<Int, Int>>): Map<String, List<Instruction>> {
+  val dupes = locations.toList().groupBy { it.second }.map { (_, value) -> value.map { it.first } }.filter { it.size > 1 }
+    .flatMap { xs -> xs.map { it to xs.first() } }.toMap()
+  println("dupes: " + dupes)
+  return instrs.values.flatten().map { instr ->
+    when (instr) {
+      is BetweenInstr -> {
+        BetweenInstr(dupes[instr.id] ?: instr.id, dupes[instr.startId] ?: instr.startId, dupes[instr.endId] ?: instr.endId)
+      }
+      else -> instr
+    }
+  }.groupBy { it.id }
+}
+
+private fun resolveBetweenCycles(instrs: Map<String, List<Instruction>>, locations: Map<String, Pair<Int, Int>>): Map<String, List<Instruction>> {
+//  A is at 0,0
+//  D is at 2,0
+//  A is between B and C
+//  D is between B and X
+//  C is between D and X
+  val betweens = instrs.values.flatten().mapNotNull { it as? BetweenInstr }.map { "${it.startId}${it.id}${it.endId}" }
+  TODO("needs impl")
 }
 
 private fun invertFroms(instrs: Map<String, List<Instruction>>): Map<String, List<Instruction>> {
