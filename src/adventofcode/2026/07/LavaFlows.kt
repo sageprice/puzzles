@@ -3,35 +3,84 @@ package adventofcode.`2026`.`07`
 import java.io.File
 
 fun main() {
-  val instrs = File("src/adventofcode/2026/07/input.txt").readLines().map { l ->
-    val (a, b) = l.split(" is ")
-    a to b
-  }.groupBy { it.first }.mapValues { (_, v) -> v.map { it.second } }
-//  println(part1(instrs))
+  val instrs = File("src/adventofcode/2026/07/input.txt").readLines().map<String, Instruction> { l ->
+    val (id, rule) = l.split(" is ")
+    when {
+      rule.startsWith("at") -> {
+        val (r, c) = rule.removePrefix("at ").split(",")
+        AtInstr(id, r.toInt(), c.toInt())
+      }
+      rule.startsWith("between") -> {
+        val (start, end) = rule.removePrefix("between ").split(" and ")
+        BetweenInstr(id, start, end)
+      }
+
+      rule.contains("from") -> {
+        val (moves, reference) = rule.split(" from ")
+        val (dr, dc) = moves.split(",")
+        FromInstr(id, reference, dr.toInt(), dc.toInt())
+      }
+      else -> throw IllegalStateException("Unknown rule: $rule")
+    }
+  }.groupBy { it.id }
+  println(part1(instrs))
   println(part2(instrs))
 }
 
-private fun part1(instrs: Map<String, List<String>>): String {
+private sealed class Instruction() {
+  abstract val id: String
+  abstract fun hasId(otherId: String): Boolean
+  abstract fun getIds(): Set<String>
+}
+private data class AtInstr(override val id: String, val r: Int, val c: Int): Instruction() {
+  override fun hasId(otherId: String): Boolean {
+    return id == otherId
+  }
+
+  override fun getIds(): Set<String> {
+    return setOf(id)
+  }
+}
+private data class FromInstr(override val id: String, val fromId: String, val r: Int, val c: Int): Instruction() {
+  override fun hasId(otherId: String): Boolean {
+    return otherId == id || otherId == fromId
+  }
+
+  override fun getIds(): Set<String> {
+    return setOf(id, fromId)
+  }
+
+  fun invert(): FromInstr {
+    return FromInstr(fromId, id, -r, -c)
+  }
+}
+private data class BetweenInstr(override val id: String, val startId: String, val endId: String): Instruction() {
+  override fun hasId(otherId: String): Boolean {
+    return otherId == id || otherId == startId || otherId == endId
+  }
+
+  override fun getIds(): Set<String> {
+    return setOf(id, startId, endId)
+  }
+}
+
+private fun part1(instrs: Map<String, List<Instruction>>): String {
   val (r, c) = find("SHOVEL", instrs)!!
   return "$r,$c"
 }
 
-private fun find(id: String, instrs: Map<String, List<String>>, known: Map<String, Pair<Int, Int>>? = null, seen: Set<String> = emptySet()): Pair<Int, Int>? {
+private fun find(id: String, instrs: Map<String, List<Instruction>>, known: Map<String, Pair<Int, Int>>? = null, seen: Set<String> = emptySet()): Pair<Int, Int>? {
   val knownLocation = if (known != null) known[id] else null
   if (knownLocation != null) return knownLocation
   if (id in seen) return null
   val rules = instrs[id] ?: return null
   return rules.firstNotNullOfOrNull { rule ->
-    when {
-      rule.startsWith("at") -> {
-        val (r, c) = rule.removePrefix("at ").split(",")
-        r.toInt() to c.toInt()
-      }
+    when (rule) {
+      is AtInstr -> rule.r to rule.c
 
-      rule.startsWith("between") -> {
-        val (start, end) = rule.removePrefix("between ").split(" and ")
-        val startLoc = find(start, instrs, known, seen + id)
-        val endLoc = find(end, instrs, known, seen + id)
+      is BetweenInstr -> {
+        val startLoc = find(rule.startId, instrs, known, seen + id)
+        val endLoc = find(rule.endId, instrs, known, seen + id)
         if (startLoc != null && endLoc != null) {
           val (r1, c1) = startLoc
           val (r2, c2) = endLoc
@@ -39,105 +88,142 @@ private fun find(id: String, instrs: Map<String, List<String>>, known: Map<Strin
         } else null
       }
 
-      rule.contains("from") -> {
-        val (moves, reference) = rule.split(" from ")
-        val startLoc = find(reference, instrs, known, seen + id)
+      is FromInstr -> {
+        val startLoc = find(rule.fromId, instrs, known, seen + id)
         if (startLoc != null) {
           val (r0, c0) = startLoc
-          val (dr, dc) = moves.split(",")
-          r0 + dr.toInt() to c0 + dc.toInt()
+          r0 + rule.r to c0 + rule.c
         } else null
       }
-
-      else -> null
     }
   }
 }
 
-private fun part2(instrs: Map<String, List<String>>): String {
-  println(instrs.size)
-  println(instrs["TDB"])
-  println(find("TDB", instrs))
-//  val relevant = mutableListOf("X" to instrs["X"])
-//  do {
-//    val finalRelevant = relevant
-//    for (rule in finalRelevant)
-//
-//  } while (relevant)
-
-//  val required = findRequired("X", instrs)
-//  println(required)
-//  for (req in required) {
-//    println("=====================")
-//    println("$req rules")
-//    println(instrs.filter { req in it.value })
-//  }
+private fun part2(instrs: Map<String, List<Instruction>>): String {
+  println(instrs.values.sumOf { it.size })
+  val reqInstrs = findAllRequired("X", instrs).groupBy { it.id }
+  println("needed: " + reqInstrs.size)
 
   val locations = HashMap<String, Pair<Int, Int>>()
-  val invertedFroms = invertFroms(instrs)
-  val betweenFlipLast = betweenToFroms(instrs, locations)
-  val inversions = invertedFroms + betweenFlipLast
-  do {
-    val knownSize = locations.size
-    for (instr in instrs) {
-      val location = find(instr.key, instrs, locations)
-      if (location != null) {
-        locations[instr.key] = location
-      }
-    }
-    println("${locations.size}: $locations")
+  val invertedFroms = invertFroms(reqInstrs)
+  var cleanInstrs = (reqInstrs.values.flatten() + invertedFroms.values.flatten()).groupBy { it.id }
+  while (cleanInstrs.isNotEmpty()) {
+    val knownKeys = locations.keys.toSet()
+    val betweenFroms = convertBetweens(cleanInstrs, locations)
+    println("  adding ${betweenFroms.size} froms: $betweenFroms")
+    val inversions = (cleanInstrs.values.flatten() + betweenFroms.values.flatten()).groupBy { it.id }
     for (instr in inversions) {
       val location = find(instr.key, inversions, locations)
       if (location != null) {
         locations[instr.key] = location
       }
     }
-    println("${locations.size}: $locations")
-  } while (knownSize != locations.size)
-  return ":("
-}
-
-private fun invertFroms(instrs: Map<String, List<String>>): Map<String, List<String>> {
-  return instrs.flatMap { (k, v) -> v.map { k to it } }.filter { it.second.contains("from") }
-    .map { (a, instr) ->
-      val tail = instr.split(" ")
-      val start = tail.last()
-      start to (tail.dropLast(1) + a).joinToString(" ")
-    }.groupBy { it.first }.mapValues { (_, v) -> v.map { it.second } }
-}
-
-private fun betweenToFroms(instrs: Map<String, List<String>>, locations: Map<String, Pair<Int, Int>>): Map<String, List<String>> {
-  return instrs.flatMap { (k, v) -> v.map { k to it } }.filter { it.second.contains("between") }
-    .mapNotNull { (a, instr) ->
-      // needs review
-      val (start, end) = instr.removePrefix("between ").split(" and ")
-      if (a in locations && end in locations) {
-        val dr = locations[end]!!.first - locations[a]!!.first
-        val dc = locations[end]!!.second - locations[a]!!.second
-        start to "$dr,$dc from $a"
-      } else if (a in locations && start in locations) {
-        val dr = locations[a]!!.first - locations[start]!!.first
-        val dc = locations[a]!!.second - locations[start]!!.second
-        end to "$dr,$dc from $a"
-      } else null
-    }.groupBy { it.first }.mapValues { (_, v) -> v.map { it.second } }
-}
-
-private fun findRequired(id: String, instrs: Map<String, String>): List<String> {
-  val rule = instrs[id] ?: return emptyList()
-  return when {
-    rule.startsWith("at") -> {
-      val (r, c) = rule.removePrefix("at ").split(",")
-      emptyList()
-    }
-    rule.startsWith("between") -> {
-      val (start, end) = rule.removePrefix("between ").split(" and ")
-      listOf(start, end) + findRequired(start, instrs) + findRequired(end, instrs)
-    }
-    rule.contains("from") -> {
-      val (moves, reference) = rule.split(" from ")
-      listOf(reference) + findRequired(reference, instrs)
-    }
-    else -> emptyList()
+    cleanInstrs = dropUsedInstructions(cleanInstrs, locations)
+    println("  ${locations.size}, added ${locations.keys - knownKeys}")
+    val discoverable = cleanInstrs.values.flatten().filter { it.getIds().size == 1 + it.getIds().count { id -> id in locations } }.distinct()
+    println("discoverable: ${discoverable.size} $discoverable")
+    println("partial: " + cleanInstrs.values.flatten().filter { it.getIds().any { it in locations } })
+    if (discoverable.isEmpty()) break
   }
+//  println("Required for NJKPRM: " + findAllRequired("NJKPRM", instrs))
+//  println("locations: $locations")
+//  println(cleanInstrs)
+  return locations["X"].toString()
+}
+
+private fun invertFroms(instrs: Map<String, List<Instruction>>): Map<String, List<Instruction>> {
+  return instrs.flatMap { (k, v) -> v.map { k to it } }.filter { it.second is FromInstr }
+    .map { (_, instr) ->
+      val inverted = (instr as FromInstr).invert()
+      inverted.id to inverted
+    }.groupBy { it.first }.mapValues { (_, v) -> v.map { it.second } }
+}
+
+private fun convertBetweens(instrs: Map<String, List<Instruction>>, locations: Map<String, Pair<Int, Int>>): Map<String, List<Instruction>> {
+  return instrs.flatMap { (k, v) -> v.map { k to it } }.filter { it.second is BetweenInstr }
+    .flatMap { (_, instr) ->
+      val newFroms = mutableListOf<FromInstr>()
+      val base = instr as BetweenInstr
+      val currLoc = locations[base.id]
+      val startLoc = locations[base.startId]
+      val endLoc = locations[base.endId]
+      if (currLoc != null && startLoc != null) {
+        newFroms.add(FromInstr(base.endId, base.id, currLoc.first - startLoc.first, currLoc.second - startLoc.second))
+      }
+      if (currLoc != null && endLoc != null) {
+        newFroms.add(FromInstr(base.startId, base.id, currLoc.first - endLoc.first, currLoc.second - endLoc.second))
+      }
+      newFroms
+    }.groupBy { it.id }
+}
+
+private fun dropUsedInstructions(instrs: Map<String, List<Instruction>>, locations: Map<String, Pair<Int, Int>>): Map<String, List<Instruction>> {
+  return instrs.values.flatten().filter { it.getIds().any { id -> id !in locations } }.groupBy { it.id }
+}
+
+private fun findAllRequired(id: String, instrs: Map<String, List<Instruction>>): Set<Instruction> {
+  val needed = findRequiredRaw(id, instrs).toMutableSet()
+  do {
+    val initialSize = needed.size
+    val searchIds = needed.flatMap { it.getIds() }.toSet()
+    for (id in searchIds) {
+      val toAdd = findRequiredRaw(id, instrs)
+      needed.addAll(toAdd)
+    }
+  } while (initialSize != needed.size)
+  return needed
+}
+
+private fun findRequiredRaw(id: String, instrs: Map<String, List<Instruction>>): List<Instruction> {
+  return instrs.values.flatten().filter { it.hasId(id) }
+}
+
+////// Idea: system of linear equations, simplify it.
+private fun reduce(instrs: Map<String, List<Instruction>>, locations: Map<String, Pair<Int, Int>>): Int {
+  val indicesById = (instrs.values.flatten().map { it.getIds() } + locations.keys).distinct().mapIndexed { idx, id -> id to idx }.toMap()
+  val idsByIndices = indicesById.map { (idx, id) -> id to idx }.toMap()
+  val rEqs = mutableListOf<List<Int>>()
+  instrs.forEach { instr ->
+    when (instr) {
+      is AtInstr -> {
+        val idIdx = indicesById[instr.id]!!
+        rEqs.add(List(indicesById.size) { idx -> if (idx == idIdx) 1 else 0 } + instr.r)
+      }
+      is FromInstr -> {
+        val idIdx = indicesById[instr.id]!!
+        val fromIdx = indicesById[instr.fromId]!!
+        rEqs.add(List(indicesById.size) { idx -> if (idx == idIdx) 1 else if (idx == fromIdx) -1 else 0 } + instr.r)
+      }
+      is BetweenInstr -> {
+        val idIdx = indicesById[instr.id]!!
+        val startIdIdx = indicesById[instr.startId]!!
+        val endIdIdx = indicesById[instr.endId]!!
+        rEqs.add(List(indicesById.size) { idx ->
+          when (idx) {
+            idIdx -> 2
+            startIdIdx -> 1
+            endIdIdx -> -1
+            else -> 0
+          }
+        } + 0)
+      }
+    }
+  }
+  locations.forEach { (id, coords) ->
+    val idIdx = indicesById[id]!!
+    rEqs.add(List(indicesById.size) { idx -> if (idx == idIdx) 1 else 0 } + coords.first)
+  }
+  return 1
+}
+
+private fun eliminate(matrix: List<List<Int>>): List<List<Int>> {
+  // sort rows
+  var matrix = matrix.filterNot { it.all { it == 0 } }.sortedWith(Comparator { a, b ->
+    val nonZeroComp = a.indexOfFirst { it != 0 }.compareTo(b.indexOfFirst { it != 0 })
+    if (nonZeroComp != 0) return@Comparator nonZeroComp
+    else a.count { it != 0 }.compareTo(b.count { it != 0 })
+  }
+  )
+  // todo: the actual elimination
+  return matrix
 }
